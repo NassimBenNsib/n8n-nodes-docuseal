@@ -48,6 +48,7 @@ function run(
 		getNode: () => node,
 		getCredentials: async () => credentials,
 		continueOnFail: () => continueOnFail,
+		getTimezone: () => 'Africa/Tunis',
 		helpers: {
 			httpRequestWithAuthentication: http,
 			httpRequest: plain,
@@ -292,8 +293,9 @@ describe('DocuSeal node: submissions', () => {
 	});
 
 	it('pages through submissions with the next cursor and drops empty filters', async () => {
+		const full = Array.from({ length: 100 }, (_, index) => ({ id: 101 - index }));
 		const pages = [
-			{ data: [{ id: 3 }, { id: 2 }], pagination: { count: 2, next: 2, prev: 3 } },
+			{ data: full, pagination: { count: 100, next: 2, prev: 101 } },
 			{ data: [{ id: 1 }], pagination: { count: 1, next: null, prev: 1 } },
 		];
 		let page = 0;
@@ -306,7 +308,7 @@ describe('DocuSeal node: submissions', () => {
 			},
 			async () => pages[page++],
 		);
-		expect(await jsonOf(result)).toEqual([{ id: 3 }, { id: 2 }, { id: 1 }]);
+		expect(await jsonOf(result)).toEqual([...full, { id: 1 }]);
 		expect(call(http, 0).qs).toEqual({ status: 'completed', limit: 100 });
 		expect(call(http, 1).qs).toEqual({ status: 'completed', limit: 100, after: 2 });
 	});
@@ -512,5 +514,89 @@ describe('DocuSeal node: errors', () => {
 		);
 		await expect(result).rejects.toThrow(/submitter ID must be a positive whole number/);
 		expect(http).not.toHaveBeenCalled();
+	});
+});
+
+describe('DocuSeal node: review fixes', () => {
+	it('keeps the submission Send Email off when submitters carry the n8n defaults', async () => {
+		const { result, http } = run(
+			{
+				resource: 'submission',
+				operation: 'create',
+				templateId: '1001',
+				// n8n fills every default of a fixedCollection entry.
+				submitters: {
+					submitter: [
+						{ ...joe, sendEmail: 'default', completed: false, phone: '', externalId: '' },
+					],
+				},
+				options: { sendEmail: false },
+			},
+			async () => [],
+		);
+		await result;
+		const body = call(http).body as {
+			send_email: boolean;
+			submitters: Array<Record<string, unknown>>;
+		};
+		expect(body.send_email).toBe(false);
+		expect(body.submitters[0]).not.toHaveProperty('send_email');
+		expect(body.submitters[0]).not.toHaveProperty('completed');
+	});
+
+	it('explains a 404 HTML page from a self-hosted server', async () => {
+		const { result } = run(
+			{ resource: 'template', operation: 'merge', templateIds: '1, 2' },
+			httpError(404, '<!DOCTYPE html><html>Not Found</html>'),
+			{
+				credentials: { server: 'selfHosted', baseUrl: 'https://sign.example.com/api', apiKey: 'k' },
+			},
+		);
+		const error = (await result.catch((e: unknown) => e)) as NodeApiError;
+		expect(error).toBeInstanceOf(NodeApiError);
+		expect(error.message).toBe('DocuSeal: not found (404)');
+		expect(error.description).toMatch(/open-source edition/);
+		expect(error.httpCode).toBe('404');
+	});
+
+	it('stops paging after a short page', async () => {
+		const { result, http } = run(
+			{ resource: 'template', operation: 'getMany', returnAll: true, filters: {} },
+			async () => ({
+				data: [{ id: 2 }, { id: 1 }],
+				pagination: { next: 1 },
+			}),
+		);
+		expect(await jsonOf(result)).toEqual([{ id: 2 }, { id: 1 }]);
+		expect(http).toHaveBeenCalledTimes(1);
+	});
+
+	it('sends Expire At in the workflow time zone', async () => {
+		const { result, http } = run(
+			{
+				resource: 'submission',
+				operation: 'update',
+				submissionId: '4',
+				updateFields: { expireAt: '2027-01-31T12:00:00' },
+			},
+			async () => ({}),
+		);
+		await result;
+		expect(call(http).body).toEqual({ expire_at: '2027-01-31T12:00:00+01:00' });
+	});
+
+	it('does not send Remove Text Tags for a DOCX template, which has no such option', async () => {
+		const { result, http } = run(
+			{
+				resource: 'template',
+				operation: 'createFromDocx',
+				binaryPropertyNames: 'data',
+				docxOptions: { removeTags: false },
+			},
+			async () => ({}),
+			{ files: { data: { fileName: 'Offer.docx', buffer: Buffer.from('PK\u0003\u0004docx') } } },
+		);
+		await result;
+		expect(call(http).body).not.toHaveProperty('remove_tags');
 	});
 });

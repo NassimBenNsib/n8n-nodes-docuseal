@@ -42,8 +42,17 @@ export async function docuSealRequest(
 	} catch (error) {
 		const response = errorBody(error);
 		const message = errorMessage(response);
-		if (message === undefined) throw new NodeApiError(this.getNode(), error as JsonObject);
 		const status = errorStatus(error);
+		if (message === undefined && status === 404) {
+			// A 404 page, not a DocuSeal answer: most often an address the server does not have.
+			throw new NodeApiError(this.getNode(), { error: 'Not Found' } as JsonObject, {
+				message: 'DocuSeal: not found (404)',
+				description:
+					"Check the ID, and that a self-hosted API URL ends in /api. Create From PDF, DOCX or HTML and Template → Merge are not in DocuSeal's free open-source edition: they need DocuSeal Cloud or a paid edition.",
+				httpCode: '404',
+			});
+		}
+		if (message === undefined) throw new NodeApiError(this.getNode(), error as JsonObject);
 		// Built from DocuSeal's body: re-wrapping the caught NodeApiError would hand
 		// back the original and drop this message.
 		const apiError = new NodeApiError(
@@ -91,7 +100,8 @@ export async function docuSealList(
 		if (!options.returnAll && results.length >= options.limit)
 			return results.slice(0, options.limit);
 		const next = (response?.pagination as IDataObject | undefined)?.next;
-		if (page.length === 0 || next === null || next === undefined || next === after) return results;
+		if (page.length < wanted || next === null || next === undefined || next === after)
+			return results;
 		after = next;
 	}
 }

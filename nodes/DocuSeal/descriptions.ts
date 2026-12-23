@@ -189,8 +189,17 @@ function submittersField(
 					{
 						displayName: 'Send Email',
 						name: 'sendEmail',
-						type: 'boolean',
-						default: true,
+						type: 'options',
+						options: [
+							{
+								name: 'As the Submission',
+								value: 'default',
+								description: "Follow the submission's Send Email option",
+							},
+							{ name: 'No', value: 'no', description: 'Do not email this submitter' },
+							{ name: 'Yes', value: 'yes', description: 'Email this submitter' },
+						],
+						default: 'default',
 						description: 'Whether to email this submitter',
 					},
 				]),
@@ -296,7 +305,7 @@ const sharedLinkOption: INodeProperties = {
 
 const fileSubmissionOptions = (kind: 'pdf' | 'docx' | 'html'): INodeProperties[] =>
 	sorted([
-		...submissionOptions,
+		...submissionOptions.filter((option) => kind === 'docx' || option.name !== 'variablesJson'),
 		{
 			displayName: 'Name',
 			name: 'name',
@@ -311,8 +320,9 @@ const fileSubmissionOptions = (kind: 'pdf' | 'docx' | 'html'): INodeProperties[]
 			default: false,
 			description: 'Whether to merge all documents into one PDF',
 		},
-		...(kind === 'html' ? htmlOptions : [fieldsJson, removeTagsOption]),
-		...(kind === 'pdf' ? [flattenOption] : []),
+		...(kind === 'html' ? htmlOptions : []),
+		...(kind === 'pdf' ? [fieldsJson, removeTagsOption, flattenOption] : []),
+		...(kind === 'docx' ? [removeTagsOption] : []),
 	]);
 
 const submissionFields: INodeProperties[] = [
@@ -623,7 +633,8 @@ const templateOptions = (kind: 'pdf' | 'docx' | 'html' | 'plain'): INodeProperti
 		{ displayName: 'Name', name: 'name', type: 'string', default: '' },
 		...(kind === 'plain' ? [] : [sharedLinkOption]),
 		...(kind === 'html' ? htmlOptions : []),
-		...(kind === 'pdf' || kind === 'docx' ? [fieldsJson, removeTagsOption] : []),
+		...(kind === 'pdf' || kind === 'docx' ? [fieldsJson] : []),
+		...(kind === 'pdf' ? [removeTagsOption] : []),
 		...(kind === 'pdf' ? [flattenOption] : []),
 	]);
 

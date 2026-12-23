@@ -17,6 +17,8 @@ import {
 	idPath,
 	nameList,
 	positiveId,
+	webhookCredentialProblem,
+	withTimezone,
 	signatureIsValid,
 } from '../nodes/DocuSeal/GenericFunctions';
 
@@ -329,5 +331,60 @@ describe('submission and submitter updates', () => {
 		expect(() => buildSubmitterUpdate({ email: 'nope' })).toThrow(/valid email/);
 		expect(() => buildSubmitterUpdate({ phone: '123' })).toThrow(/international format/);
 		expect(() => buildSubmitterUpdate({})).toThrow(/at least one field/);
+	});
+});
+
+describe('review fixes', () => {
+	it('sends a submitter send_email only when set to yes or no, and completed only when on', () => {
+		const [defaults] = buildSubmitters(
+			{ submitter: [{ email: 'a@b.co', sendEmail: 'default', completed: false }] },
+			false,
+		);
+		expect(defaults).toEqual({ email: 'a@b.co' });
+		const [no, yes] = buildSubmitters(
+			{
+				submitter: [
+					{ email: 'a@b.co', sendEmail: 'no' },
+					{ email: 'c@d.co', sendEmail: 'yes', completed: true },
+				],
+			},
+			false,
+		);
+		expect(no).toEqual({ email: 'a@b.co', send_email: false });
+		expect(yes).toEqual({ email: 'c@d.co', send_email: true, completed: true });
+	});
+
+	it('accepts a PDF whose header comes after a few junk bytes', () => {
+		const late = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf, 0x0a]), PDF]);
+		expect(buildFileDocuments([{ name: 'a.pdf', data: late }], 'pdf', '')).toHaveLength(1);
+		const tooLate = Buffer.concat([Buffer.alloc(1100, 0x20), PDF]);
+		expect(() => buildFileDocuments([{ name: 'b.pdf', data: tooLate }], 'pdf', '')).toThrow(
+			/not a PDF/,
+		);
+	});
+
+	it('allows underscores in the custom header name', () => {
+		expect(
+			webhookCredentialProblem({ headerName: 'X_Shared_Key', headerSecret: 'v' }),
+		).toBeUndefined();
+	});
+
+	it('ignores spaces around the stored header value', () => {
+		expect(headerSecretMatches({ 'x-shared': 'open-sesame' }, 'X-Shared', ' open-sesame \n')).toBe(
+			true,
+		);
+	});
+
+	it('adds the workflow time zone to a date and time without one', () => {
+		expect(withTimezone('2027-01-31T12:00:00', 'Africa/Tunis')).toBe('2027-01-31T12:00:00+01:00');
+		expect(withTimezone('2027-07-01T09:30:00', 'America/New_York')).toBe(
+			'2027-07-01T09:30:00-04:00',
+		);
+		expect(withTimezone('2027-01-31T12:00:00', 'UTC')).toBe('2027-01-31T12:00:00+00:00');
+		expect(withTimezone('2027-01-31T12:00:00Z', 'Africa/Tunis')).toBe('2027-01-31T12:00:00Z');
+		expect(withTimezone('2027-01-31T12:00:00.000+02:00', 'Africa/Tunis')).toBe(
+			'2027-01-31T12:00:00.000+02:00',
+		);
+		expect(withTimezone('2027-01-31', 'Africa/Tunis')).toBe('2027-01-31T00:00:00+01:00');
 	});
 });

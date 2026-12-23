@@ -34,7 +34,10 @@ See the [n8n community nodes guide](https://docs.n8n.io/integrations/community-n
 | EU | `https://api.docuseal.eu` |
 | Self-Hosted | your own, ending in `/api`, for example `https://sign.example.com/api` |
 
-The key only works on the server of your account. The connection test lists one template. A wrong key gets *"DocuSeal: Not authenticated"* (HTTP 401), and the node then reminds you to check the server.
+The key only works on the server of your account.
+
+**Self-hosted, free open-source edition:** DocuSeal's open-source server has no API for creating submissions or templates from PDF, DOCX or HTML, nor for merging templates. Those operations need DocuSeal Cloud or a paid edition. Elsewhere they fail with *"DocuSeal: not found (404)"*. Everything else works.
+ The connection test lists one template. A wrong key gets *"DocuSeal: Not authenticated"* (HTTP 401), and the node then reminds you to check the server.
 
 ### DocuSeal Webhook API (for the trigger)
 
@@ -49,17 +52,17 @@ Errors show DocuSeal's own message, for example *"DocuSeal: Template not found"*
 Sends one of your templates for signature. Returns one item per submitter, each with its `id`, `slug`, `status` and `embed_src` (the signing link).
 
 - **Template ID** (from **Template → Get Many**).
-- **Submitters:** one per role, with the **role name exactly as in the template**, and an email or a phone number (international format, like `+21612345678`). Optional: name, external ID, **Values (JSON)** to prefill fields by name (`{"First Name":"Joe"}`), **Metadata (JSON)**, **Send Email** for this submitter, and **Mark as Completed** to sign for them through the API.
-- **Options:** send email or SMS, order (one after the other, or all at once), completed redirect URL, BCC for the signed documents, reply-to, expiry date, email subject and body (with DocuSeal variables like `{{submitter.link}}`), and **Variables (JSON)**.
+- **Submitters:** one per role, with the **role name exactly as in the template**, and an email or a phone number (international format, like `+21612345678`). Optional: name, external ID, **Values (JSON)** to prefill fields by name (`{"First Name":"Joe"}`), **Metadata (JSON)**, **Send Email** for this submitter (*As the Submission* by default, or *Yes* / *No* to override it), and **Mark as Completed** to sign for them through the API.
+- **Options:** send email or SMS, order (one after the other, or all at once), completed redirect URL, BCC for the signed documents, reply-to, expiry date (in the workflow's time zone, unless you give one), email subject and body (with DocuSeal variables like `{{submitter.link}}`), and **Variables (JSON)** for template variables.
 
 ### Submission → Create From PDF / DOCX / HTML
 
-Sends documents that are not templates yet. DocuSeal may need a paid plan for these.
+Sends documents that are not templates yet. Not available on the free open-source edition (see [Credentials](#credentials)), and DocuSeal may need a paid plan for these.
 
-- **PDF / DOCX:** **Input Binary Fields** names one or more binary fields, separated by commas, for example `data, annex`. Each file becomes one document, named after the file. Place fields with `{{Field;role=First Party;type=signature}}` text tags in the document, or paste **Fields (JSON)** with their areas (used for the first document).
+- **PDF / DOCX:** **Input Binary Fields** names one or more binary fields, separated by commas, for example `data, annex`. Each file becomes one document, named after the file. Place fields with `{{Field;role=First Party;type=signature}}` text tags in the document, or, for PDF, paste **Fields (JSON)** with their areas (used for the first document).
 - **HTML:** the HTML, with tags such as `<signature-field name="Signature" role="First Party"></signature-field>`, and an optional header, footer and page size.
 - **Submitters:** as above, but **Role** is optional.
-- **Options:** the submission options above, plus name, **Merge Documents**, **Remove Text Tags** (PDF and DOCX) and **Flatten** (PDF).
+- **Options:** the submission options above (Variables only for DOCX), plus name, **Merge Documents**, **Remove Text Tags** (PDF and DOCX) and **Flatten** (PDF).
 
 ### Submission → Create From Emails
 
@@ -79,7 +82,7 @@ Sends a template to a list of emails, one submission per email, for single-role 
 
 ### Template → Create From PDF / DOCX / HTML, Clone, Merge, Get, Get Many, Update, Archive
 
-Create templates from files or HTML, clone one, merge several into a new one (with new role names), list them, rename them or change their folder, external ID or role names, and archive them. DocuSeal may need a paid plan for creating templates through the API.
+Create templates from files or HTML, clone one, merge several into a new one (with new role names), list them, rename them or change their folder, external ID or role names, and archive them. Creating templates from files or HTML, and merging, are not on the free open-source edition, and may need a paid plan.
 
 ## Trigger
 

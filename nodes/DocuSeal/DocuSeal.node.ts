@@ -60,7 +60,7 @@ const PATHS: Record<string, string> = {
 	submitter: '/submitters',
 	template: '/templates',
 };
-const UPDATES: Record<string, (fields: IDataObject) => IDataObject> = {
+const UPDATES: Record<string, (fields: IDataObject, timezone: string) => IDataObject> = {
 	submission: buildSubmissionUpdate,
 	submitter: buildSubmitterUpdate,
 	template: buildTemplateUpdate,
@@ -142,7 +142,7 @@ export class DocuSeal implements INodeType {
 				if (resource === 'submission' && operation === 'create') {
 					const body = local(() => ({
 						template_id: positiveId(param('templateId'), 'template ID'),
-						...buildSubmissionSettings(param<SubmissionOptions>('options', {})),
+						...buildSubmissionSettings(param<SubmissionOptions>('options', {}), this.getTimezone()),
 						submitters: buildSubmitters(
 							param<{ submitter?: SubmitterInput[] }>('submitters', {}),
 							true,
@@ -165,11 +165,15 @@ export class DocuSeal implements INodeType {
 					const input = kind === 'html' ? [] : await files();
 					const body = local(() => {
 						const request: IDataObject = {
-							...buildSubmissionSettings(options),
+							...buildSubmissionSettings(options, this.getTimezone()),
 							documents:
 								kind === 'html'
 									? [buildHtmlDocument({ ...options, html: param('html') })]
-									: buildFileDocuments(input, kind, options.fieldsJson),
+									: buildFileDocuments(
+											input,
+											kind,
+											kind === 'pdf' ? options.fieldsJson : undefined,
+										),
 							submitters: buildSubmitters(
 								param<{ submitter?: SubmitterInput[] }>('fileSubmitters', {}),
 								false,
@@ -276,7 +280,8 @@ export class DocuSeal implements INodeType {
 							Object.assign(request, html, name === undefined ? {} : { name });
 						} else {
 							request.documents = buildFileDocuments(input, kind, options.fieldsJson);
-							if (typeof options.removeTags === 'boolean') request.remove_tags = options.removeTags;
+							if (kind === 'pdf' && typeof options.removeTags === 'boolean')
+								request.remove_tags = options.removeTags;
 							if (kind === 'pdf' && typeof options.flatten === 'boolean')
 								request.flatten = options.flatten;
 						}
@@ -310,7 +315,8 @@ export class DocuSeal implements INodeType {
 						output = [asObject(await docuSealRequest.call(this, 'DELETE', path))];
 					} else {
 						const fields = param<IDataObject>('updateFields', {});
-						const body = local(() => UPDATES[resource](fields));
+						const timezone = this.getTimezone();
+						const body = local(() => UPDATES[resource](fields, timezone));
 						output = [asObject(await docuSealRequest.call(this, 'PUT', path, body))];
 					}
 				} else {

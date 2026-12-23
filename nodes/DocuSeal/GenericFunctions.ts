@@ -30,7 +30,8 @@ export type SubmitterInput = {
 	externalId?: string;
 	valuesJson?: string;
 	metadataJson?: string;
-	sendEmail?: boolean;
+	/** 'default' leaves it to the submission's Send Email. */
+	sendEmail?: boolean | 'default' | 'yes' | 'no';
 	completed?: boolean;
 };
 
@@ -125,10 +126,43 @@ function url(value: unknown, label: string): string {
 	return trimmed;
 }
 
-function dateTime(value: unknown): string {
+function dateTime(value: unknown, timezone?: string): string {
 	const trimmed = text(value);
 	if (Number.isNaN(Date.parse(trimmed))) fail(`expire at "${trimmed}" is not a date and time`);
-	return trimmed;
+	return timezone ? withTimezone(trimmed, timezone) : trimmed;
+}
+
+function offsetMinutes(at: number, timezone: string): number {
+	const name =
+		new Intl.DateTimeFormat('en-US', { timeZone: timezone, timeZoneName: 'longOffset' })
+			.formatToParts(at)
+			.find((part) => part.type === 'timeZoneName')?.value ?? 'GMT';
+	const match = /GMT([+-])(\d{2}):?(\d{2})/.exec(name);
+	return match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : 0;
+}
+
+/**
+ * n8n date and time fields carry no time zone, and DocuSeal would read them in its
+ * own (usually UTC). This adds the offset of `timezone` at that moment; a value that
+ * already has a zone is kept as it is.
+ */
+export function withTimezone(value: string, timezone: string): string {
+	if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return value;
+	const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?)?$/.exec(
+		value,
+	);
+	if (!match) return value;
+	const [, y, mo, d, h = '00', mi = '00', s = '00', fraction = ''] = match;
+	const local = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
+	let offset: number;
+	try {
+		offset = offsetMinutes(local - offsetMinutes(local, timezone) * 60_000, timezone);
+	} catch {
+		return value; // an unknown time zone: leave the value to DocuSeal
+	}
+	const size = Math.abs(offset);
+	const zone = `${offset < 0 ? '-' : '+'}${String(Math.floor(size / 60)).padStart(2, '0')}:${String(size % 60).padStart(2, '0')}`;
+	return `${y}-${mo}-${d}T${h}:${mi}:${s}${fraction}${zone}`;
 }
 
 function nothingToUpdate(body: IDataObject): IDataObject {
@@ -189,14 +223,20 @@ export function buildSubmitters(
 		if (values) submitter.values = values;
 		const metadata = jsonObject(raw.metadataJson, `${label}: metadata`);
 		if (metadata) submitter.metadata = metadata;
-		if (typeof raw.sendEmail === 'boolean') submitter.send_email = raw.sendEmail;
-		if (typeof raw.completed === 'boolean') submitter.completed = raw.completed;
+		// n8n fills every default of a submitter, so only a real choice is sent: a
+		// submitter's send_email would otherwise override the submission's.
+		if (raw.sendEmail === true || raw.sendEmail === 'yes') submitter.send_email = true;
+		if (raw.sendEmail === false || raw.sendEmail === 'no') submitter.send_email = false;
+		if (raw.completed === true) submitter.completed = true;
 		return submitter;
 	});
 }
 
 /** Submission-level settings shared by every way of creating a submission. */
-export function buildSubmissionSettings(options: SubmissionOptions): IDataObject {
+export function buildSubmissionSettings(
+	options: SubmissionOptions,
+	timezone?: string,
+): IDataObject {
 	const body: IDataObject = {};
 	if (typeof options.sendEmail === 'boolean') body.send_email = options.sendEmail;
 	if (typeof options.sendSms === 'boolean') body.send_sms = options.sendSms;
@@ -206,7 +246,7 @@ export function buildSubmissionSettings(options: SubmissionOptions): IDataObject
 	if (text(options.bccCompleted) !== '')
 		body.bcc_completed = email(options.bccCompleted, 'BCC completed');
 	if (text(options.replyTo) !== '') body.reply_to = email(options.replyTo, 'reply-to');
-	if (text(options.expireAt) !== '') body.expire_at = dateTime(options.expireAt);
+	if (text(options.expireAt) !== '') body.expire_at = dateTime(options.expireAt, timezone);
 	const message: IDataObject = {};
 	if (text(options.messageSubject) !== '') message.subject = text(options.messageSubject);
 	if (text(options.messageBody) !== '') message.body = String(options.messageBody);
@@ -235,10 +275,10 @@ export function buildTemplateUpdate(fields: IDataObject): IDataObject {
 }
 
 /** PUT /submissions/{id}: name and expiry. */
-export function buildSubmissionUpdate(fields: IDataObject): IDataObject {
+export function buildSubmissionUpdate(fields: IDataObject, timezone?: string): IDataObject {
 	const body: IDataObject = {};
 	if (text(fields.name) !== '') body.name = text(fields.name);
-	if (text(fields.expireAt) !== '') body.expire_at = dateTime(fields.expireAt);
+	if (text(fields.expireAt) !== '') body.expire_at = dateTime(fields.expireAt, timezone);
 	return nothingToUpdate(body);
 }
 
@@ -283,9 +323,11 @@ export function buildFileDocuments(
 	if (files.length === 0) fail('add at least one file');
 	const fields = jsonArray(fieldsJson, 'fields');
 	return files.map((file, index) => {
-		const magic = file.data.subarray(0, 5).toString('latin1');
-		if (kind === 'pdf' && magic !== '%PDF-') fail(`"${file.name}" is not a PDF`);
-		if (kind === 'docx' && !magic.startsWith('PK')) fail(`"${file.name}" is not a DOCX file`);
+		// A PDF header may follow a few junk bytes, within the first 1024.
+		if (kind === 'pdf' && !file.data.subarray(0, 1024).includes('%PDF-'))
+			fail(`"${file.name}" is not a PDF`);
+		if (kind === 'docx' && file.data.subarray(0, 2).toString('latin1') !== 'PK')
+			fail(`"${file.name}" is not a DOCX file`);
 		const document: IDataObject = { name: baseName(file.name), file: file.data.toString('base64') };
 		if (index === 0 && fields) document.fields = fields;
 		return document;
@@ -388,7 +430,7 @@ export function headerSecretMatches(
 	const received = text(Array.isArray(raw) ? raw[0] : raw);
 	if (key === '' || expected === '' || received === '') return false;
 	const a = Buffer.from(received);
-	const b = Buffer.from(expected);
+	const b = Buffer.from(expected.trim());
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
@@ -401,8 +443,8 @@ export function webhookCredentialProblem(data: IDataObject): string | undefined 
 	if (secret !== '' && !/^whsec_[A-Za-z0-9+/]{32}$/.test(secret)) {
 		return 'The signing secret should look like whsec_ followed by 32 characters: copy it from the webhook in DocuSeal, Settings → Webhooks';
 	}
-	if (headerName !== '' && !/^[A-Za-z0-9-]+$/.test(headerName))
-		return 'The custom header name can only have letters, digits and dashes';
+	if (headerName !== '' && !/^[\w-]+$/.test(headerName))
+		return 'The custom header name can only have letters, digits, dashes and underscores';
 	if (headerName !== '' && text(data.headerSecret) === '')
 		return 'Give the value of the custom header';
 	return undefined;
