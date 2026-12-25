@@ -1,5 +1,5 @@
 {
-  "name": "n8n-nodes-docuseal",
+  "name": "@nassimbennsib/n8n-nodes-docuseal",
   "version": "0.1.0",
   "description": "Unofficial n8n node for DocuSeal (docuseal.com) document signing",
   "license": "MIT",
@@ -58,5 +58,8 @@
   },
   "peerDependencies": {
     "n8n-workflow": "*"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

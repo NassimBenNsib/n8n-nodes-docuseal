@@ -18,7 +18,7 @@ An [n8n](https://n8n.io) community node for [DocuSeal](https://www.docuseal.com)
 
 Requires **n8n 1.85 or newer** with community nodes enabled.
 
-In n8n, go to **Settings → Community Nodes → Install** and enter `n8n-nodes-docuseal`.
+In n8n, go to **Settings → Community Nodes → Install** and enter `@nassimbennsib/n8n-nodes-docuseal`.
 See the [n8n community nodes guide](https://docs.n8n.io/integrations/community-nodes/installation/) for details.
 
 ## Credentials
